@@ -69,7 +69,7 @@ class Quote:
     stock_id: str
     stock_name: str = ""
     exchange: str = "tse"                 # tse=上市 / otc=上櫃
-    price: float = 0.0                    # 最新成交價（z；無成交時退回前一盤 pz / 委買賣中價）
+    price: float = 0.0                    # 最新成交價（z；當盤無成交時的退路見 _parse_entry）
     open: float = 0.0
     high: float = 0.0
     low: float = 0.0
@@ -130,6 +130,11 @@ class Quote:
         return self.price <= self.limit_down + 1e-6 and self.bid_volume == 0
 
     @property
+    def is_today(self) -> bool:
+        """是否為今日的快照；休市日與開盤前 MIS 會回上一個交易日的資料。"""
+        return self.trade_date == now_tw().strftime("%Y%m%d")
+
+    @property
     def valid(self) -> bool:
         """快照是否可用於計算（有價格即可，開盤前無成交量也算有效）。"""
         return self.price > 0
@@ -175,12 +180,18 @@ def _parse_entry(item: dict) -> Optional[Quote]:
 
     price = _num(item.get("z"))
     if price <= 0:
-        # 尚未成交（或該盤無成交）→ 退回「前一盤成交價」，再退回委買賣中價
+        # 當盤無成交 → 最近一筆實際成交價（trade.z）→ pz → 委買賣價
+        trade = item.get("trade")
+        price = _num(trade.get("z")) if isinstance(trade, dict) else 0.0
+    if price <= 0:
         price = _num(item.get("pz"))
     bids = _split_levels(item.get("b"), item.get("g"))
     asks = _split_levels(item.get("a"), item.get("f"))
     if price <= 0 and bids and asks:
         price = round((bids[0][0] + asks[0][0]) / 2, 4)
+    if price <= 0 and (bids or asks):
+        # 只剩單邊掛單＝漲跌停鎖死，用該邊最佳價；退回昨收會把漲停誤判成平盤
+        price = (bids or asks)[0][0]
     if price <= 0:
         price = _num(item.get("y"))          # 最後退回昨收
 
@@ -329,7 +340,7 @@ def is_trading_hours(dt: Optional[datetime] = None, include_preopen: bool = Fals
         include_preopen: True 時把 08:30 起的試撮時段也算進來。
 
     註：不含國定假日行事曆（免費資料源沒有）。休市日 MIS 會回最後交易日的
-    收盤快照，資金流引擎看得到 cum_volume 不再變動，不會產生假訊號。
+    收盤快照（trade_date 不是今天），盤中監控會據此略過，見 Quote.is_today。
     """
     dt = dt or now_tw()
     if dt.weekday() >= 5:

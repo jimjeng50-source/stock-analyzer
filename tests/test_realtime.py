@@ -60,6 +60,23 @@ class TestParsing:
         q = _parse_entry(_mis_item(z="-", pz="-"))
         assert q.price == pytest.approx((1130.0 + 1135.0) / 2)
 
+    def test_parse_entry_prefers_last_real_trade_over_pz(self):
+        q = _parse_entry(_mis_item(z="-", pz="1128.0000", trade={"z": "1131.0000"}))
+        assert q.price == 1131.0
+
+    def test_parse_entry_limit_up_locked_without_trade_price(self):
+        """漲停鎖死只剩買單；不能退回昨收，否則會被當成平盤。"""
+        q = _parse_entry(_mis_item(z="-", pz="-", a="-", f="-",
+                                   b="1245.0000_1240.0000_", g="5000_10_"))
+        assert q.price == 1245.0
+        assert q.is_limit_up
+
+    def test_parse_entry_limit_down_locked_without_trade_price(self):
+        q = _parse_entry(_mis_item(z="-", pz="-", b="-", g="-",
+                                   a="1020.0000_1025.0000_", f="5000_10_"))
+        assert q.price == 1020.0
+        assert q.is_limit_down
+
     def test_parse_entry_missing_code_returns_none(self):
         assert _parse_entry({"n": "無代號"}) is None
         assert _parse_entry("not a dict") is None

@@ -141,6 +141,11 @@ class TestEvaluateEntry:
         assert sig["score"] <= 35
         assert any("流動性" in v for v in sig["vetoes"])
 
+    def test_veto_without_observed_trades(self):
+        sig = evaluate_entry(summary(buy_volume=0.0, sell_volume=0.0), CTX)
+        assert sig["score"] < 50
+        assert sig["trade_plan"] is None
+
     def test_veto_takes_the_strictest_cap(self):
         sig = evaluate_entry(
             summary(is_limit_down=True, cum_volume=10, price_vs_vwap=-5), CTX)
@@ -200,6 +205,12 @@ class TestTradePlan:
         plan = evaluate_entry(summary(low=80.0, vwap=85.0, price_vs_vwap=1.0),
                               CTX)["trade_plan"]
         assert plan["stop_loss"] >= 100.0 * 0.96 - 1e-6
+
+    @pytest.mark.parametrize("vwap", [90.0, 94.0, 96.0, 98.0, 99.9, 101.0])
+    def test_entry_band_stays_above_stop(self, vwap):
+        """現價遠高於 VWAP 時，進場帶下緣不能落到停損之下。"""
+        plan = evaluate_entry(summary(vwap=vwap), CTX)["trade_plan"]
+        assert plan["stop_loss"] < plan["entry_low"] <= plan["entry_high"]
 
     def test_targets_ordered(self):
         plan = evaluate_entry(summary(), CTX)["trade_plan"]
