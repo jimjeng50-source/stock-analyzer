@@ -123,6 +123,76 @@ def save_factor_weights(weights: dict, meta: dict = None) -> None:
     with open(WEIGHTS_STORE_PATH, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
+# ===== 模擬下單（paper trading）=====
+# 以下是「預設值」，不是投資建議。要調整請改 data/paper_settings.json
+# （Telegram、Streamlit、GitHub Actions 讀同一份），不必改程式。
+PAPER_SETTINGS_PATH = "data/paper_settings.json"
+
+PAPER_TRADING_DEFAULTS = {
+    "enabled": True,                # False：停止新進場，既有持股仍照常停損
+    "initial_capital": 1_000_000,   # 僅在首次建立模擬帳戶時生效
+    "max_position_pct": 10,         # 單檔上限（% 總權益）
+    "max_total_exposure_pct": 60,   # 總曝險上限（% 總權益）
+    "stop_loss_pct": 12,            # 停損跌幅，與 alerts/risk_monitor.py 的停損線一致
+    "max_holding_days": 60,         # 持有滿 N 日曆天出場，對應 60 日績效評估期
+    "lot_size": 1,                  # 1＝零股；1000＝整張
+    "min_order_amount": 10_000,
+    "signal_max_age_days": 3,       # 涵蓋週末：週五推薦週一仍有效
+    "commission_rate_pct": 0.1425,  # 牌告費率，未計券商折扣
+    "min_commission": 20,
+    "tax_rate_pct": 0.3,
+    "slippage_pct": 0.1,
+}
+
+# 各設定的合法範圍（含端點）
+_PAPER_SETTING_RANGES = {
+    "initial_capital": (1, float("inf")),
+    "max_position_pct": (0, 100),
+    "max_total_exposure_pct": (0, 100),
+    "stop_loss_pct": (0.1, 100),
+    "max_holding_days": (1, float("inf")),
+    "lot_size": (1, float("inf")),
+    "min_order_amount": (0, float("inf")),
+    "signal_max_age_days": (0, 30),
+    "commission_rate_pct": (0, 5),
+    "min_commission": (0, float("inf")),
+    "tax_rate_pct": (0, 5),
+    "slippage_pct": (0, 10),
+}
+
+
+def get_paper_settings() -> dict:
+    """
+    讀取模擬下單設定。無檔或缺鍵時用預設值；
+    內容有誤則丟 ValueError —— 風控數值打錯時應該停下來，而不是悄悄改用別的數字。
+    """
+    try:
+        with open(PAPER_SETTINGS_PATH, "r", encoding="utf-8") as f:
+            custom = json.load(f)
+    except FileNotFoundError:
+        custom = {}
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{PAPER_SETTINGS_PATH} 不是有效的 JSON：{e}") from e
+    if not isinstance(custom, dict):
+        raise ValueError(f"{PAPER_SETTINGS_PATH} 內容必須是 JSON 物件")
+
+    unknown = set(custom) - set(PAPER_TRADING_DEFAULTS)
+    if unknown:
+        raise ValueError(f"{PAPER_SETTINGS_PATH} 有不認得的設定：{', '.join(sorted(unknown))}")
+
+    settings = {**PAPER_TRADING_DEFAULTS, **custom}
+    if not isinstance(settings["enabled"], bool):
+        raise ValueError("enabled 必須是 true 或 false")
+    for key, (low, high) in _PAPER_SETTING_RANGES.items():
+        value = settings[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+            raise ValueError(f"{key} 的值 {value!r} 不在允許範圍 {low}～{high}")
+    for key in ("lot_size", "max_holding_days", "signal_max_age_days"):
+        if not isinstance(settings[key], int):
+            raise ValueError(f"{key} 必須是整數")
+    return settings
+
+
 # 評分門檻（對應投資建議標誌）
 SCORE_THRESHOLDS = {
     "strong_buy": 80,

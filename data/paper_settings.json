@@ -1,0 +1,15 @@
+{
+  "enabled": true,
+  "initial_capital": 1000000,
+  "max_position_pct": 10,
+  "max_total_exposure_pct": 60,
+  "stop_loss_pct": 12,
+  "max_holding_days": 60,
+  "lot_size": 1,
+  "min_order_amount": 10000,
+  "signal_max_age_days": 3,
+  "commission_rate_pct": 0.1425,
+  "min_commission": 20,
+  "tax_rate_pct": 0.3,
+  "slippage_pct": 0.1
+}
