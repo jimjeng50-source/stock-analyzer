@@ -12,3 +12,6 @@ dist/
 build/
 .DS_Store
 Thumbs.db
+
+# 盤中回測的行情快取（原始行情不進版控）
+backtest/cache/

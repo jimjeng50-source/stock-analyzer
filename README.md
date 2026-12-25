@@ -203,6 +203,11 @@ GitHub Actions 用 `Intraday Watch` workflow（`.github/workflows/intraday-watch
 
 ---
 
+### 回測結果
+
+以真實 K 線回測，**目前的訊號扣除成本後是虧損的，請只當觀察提醒，不要據此下單**。
+方法、限制與重跑方式見 [回測報告](reports/intraday_backtest/README.md)。
+
 ## 因子說明
 
 ### 籌碼面（權重 30%）
