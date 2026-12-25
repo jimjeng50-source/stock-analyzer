@@ -18,6 +18,19 @@ from factors.supply_chain import (
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
 
+@pytest.fixture(autouse=True)
+def no_free_fallback():
+    """
+    FinMind 資料為空時，分析器會改打 Yahoo Finance 與證交所 T86 備援。
+    預設讓備援也回空，並略過逐檔查詢之間的限流等待。
+    """
+    with patch("data.free_fallback.yf_revenue_yoy", return_value=None), \
+         patch("data.free_fallback.t86_foreign_net_series",
+               return_value=pd.Series(dtype=float)), \
+         patch("factors.supply_chain.time.sleep"):
+        yield
+
+
 @pytest.fixture
 def mock_fetcher():
     f = MagicMock()
