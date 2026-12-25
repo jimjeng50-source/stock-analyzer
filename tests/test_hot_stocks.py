@@ -98,7 +98,8 @@ class TestDetectAll:
         det = HotStockDetector()
         with patch.object(det, "detect_chips_hot", return_value={"2330": ["籌碼:法人買超前十(5,000張)"]}), \
              patch.object(det, "detect_social_hot", return_value={"2330": ["社群:PTT熱議(3篇)"], "2317": ["社群:PTT熱議(2篇)"]}), \
-             patch.object(det, "detect_volume_hot", return_value={}):
+             patch.object(det, "detect_volume_hot", return_value={}), \
+             patch.object(det, "detect_research_hot", return_value={}):
             result = det.detect_all(_universe())
 
         assert len(result["2330"]) == 2        # 兩個面向都命中
@@ -108,5 +109,6 @@ class TestDetectAll:
         det = HotStockDetector()
         with patch.object(det, "detect_chips_hot", return_value={}), \
              patch.object(det, "detect_social_hot", return_value={}), \
-             patch.object(det, "detect_volume_hot", return_value={}):
+             patch.object(det, "detect_volume_hot", return_value={}), \
+             patch.object(det, "detect_research_hot", return_value={}):
             assert det.detect_all(_universe()) == {}

@@ -119,7 +119,7 @@ class TestAlerting:
 
     def test_strengthening_signal_is_re_alerted(self, notifier):
         """分數持續走高（≥ rescore_delta）時值得再推一次。"""
-        m = _monitor(notifier, min_score=65, rescore_delta=8)
+        m = _monitor(notifier, min_score=65, rescore_delta=8, min_samples=2)
         entries = [f for f in _feed(m, bullish_quotes()) if f["type"] == "entry"]
         assert len(entries) >= 2
         assert entries[-1]["signal"]["score"] >= entries[0]["signal"]["score"] + 8
@@ -193,6 +193,62 @@ class TestCooldown:
     def test_grade_watch_never_alerts_even_if_score_high(self, notifier):
         m = _monitor(notifier, min_score=50)
         assert not m._should_alert("2330", {"grade": "watch", "score": 99})
+
+
+class TestAlertReliability:
+
+    def test_single_snapshot_never_alerts(self, notifier):
+        """只有一筆快照時沒有資金流可言，其他子訊號再漂亮也不推播。"""
+        m = _monitor(notifier, min_score=50, min_samples=1)
+        q = quote(107.0, 40000, bid_v=900, ask_v=100)
+        q.high, q.low = 110.0, 100.0
+        assert _feed(m, [q]) == []
+
+    def test_waits_for_min_samples(self, notifier):
+        m = _monitor(notifier, min_score=50, min_samples=8)
+        assert _feed(m, bullish_quotes()[:7]) == []
+
+    def test_stale_snapshot_is_ignored(self, notifier):
+        """休市日：時段檢查會過，但 MIS 回的是上一個交易日的收盤資料。"""
+        m = _monitor(notifier, min_score=50, min_samples=1,
+                     skip_market_hours_check=False)
+        with patch.object(im, "build_daily_context") as ctx:
+            assert _feed(m, bullish_quotes()) == []
+        ctx.assert_not_called()
+        assert not m.book.trackers["2330"].points
+
+    def test_todays_snapshot_is_used(self, notifier):
+        m = _monitor(notifier, skip_market_hours_check=False)
+        q = quote(100.0, 5000)
+        q.trade_date = im.now_tw().strftime("%Y%m%d")
+        _feed(m, [q])
+        assert len(m.book.trackers["2330"].points) == 1
+
+    def test_failed_entry_send_is_retried(self, notifier):
+        notifier.send_telegram.side_effect = [False, True, True]
+        m = _monitor(notifier, min_score=65, rescore_delta=100, min_samples=10)
+        fired = _feed(m, bullish_quotes())
+        assert notifier.send_telegram.call_count == 2
+        assert len(fired) == len(m.alert_log) == 1
+
+    def test_failed_exit_send_is_retried(self, notifier):
+        notifier.send_telegram.side_effect = [False, True, True]
+        m = _monitor(notifier, min_score=95,
+                     positions={"2330": {"entry_price": 100.0, "stop_loss": 99.5}})
+        falling = [quote(98.0, 5000 + 400 * i, i=i, bid=98.0, ask=99.0)
+                   for i in range(5)]
+        assert len(_feed(m, falling)) == 1
+        assert notifier.send_telegram.call_count == 2
+
+    def test_jitter_around_threshold_does_not_spam(self, notifier):
+        m = _monitor(notifier, min_score=70, rescore_delta=8)
+        sent = 0
+        for score in [71, 69] * 5:
+            sig = {"grade": "buy", "score": score}
+            if m._should_alert("2330", sig):
+                m._record_alert("2330", sig)
+                sent += 1
+        assert sent == 1
 
 
 class TestExitAlerts:

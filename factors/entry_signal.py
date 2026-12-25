@@ -69,6 +69,7 @@ VETO_CAPS = {
     "flow_reversal":  35,
     "below_vwap":     40,
     "illiquid":       35,
+    "no_flow":        49,
 }
 
 # 流動性下限（張）：低於此值小波段進出容易滑價
@@ -242,6 +243,7 @@ def _build_trade_plan(summary: Dict, score: float) -> Optional[Dict]:
 
     停損：VWAP 下方 1.5% 與當日低點下方 0.5% 取較低者，但最多不超過 -4%
           （小波段的停損要小，超過 4% 代表這檔波動不適合這套打法）。
+    進場帶：VWAP ~ 現價 +0.5%；現價遠高於 VWAP 時，下緣至少高於停損 1%。
     停利：+4% 先出一半、+7% 出完（台股小波段常見的波幅）。
     時間停損：2 個交易日內沒啟動就退出，資金另尋標的。
     """
@@ -262,7 +264,7 @@ def _build_trade_plan(summary: Dict, score: float) -> Optional[Dict]:
     rr = (avg_gain / (price - stop)) if price > stop else None
 
     return {
-        "entry_low": round(min(vwap, price * 0.995), 2),
+        "entry_low": round(max(min(vwap, price * 0.995), stop * 1.01), 2),
         "entry_high": round(price * 1.005, 2),
         "stop_loss": round(stop, 2),
         "risk_pct": round(risk_pct, 2),
@@ -357,6 +359,11 @@ def evaluate_entry(flow_summary: Dict, daily_context: Optional[Dict] = None) -> 
     if imb < -0.05 and accel < 0:
         vetoes.append("資金淨流出且正在加速 — 主力在調節")
         caps.append(VETO_CAPS["flow_reversal"])
+
+    # 沒觀察到任何成交時，flow_net / flow_accel 只是中性預設值，不能當成訊號
+    if flow_summary.get("buy_volume") == 0 and flow_summary.get("sell_volume") == 0:
+        vetoes.append("追蹤期間尚無成交 — 無法判斷資金方向")
+        caps.append(VETO_CAPS["no_flow"])
 
     pvw = flow_summary.get("price_vs_vwap", 0.0)
     if pvw < -1.5:

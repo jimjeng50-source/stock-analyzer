@@ -55,6 +55,13 @@ _TEST_CONFIG = FilterConfig(
 )
 
 
+@pytest.fixture(autouse=True)
+def no_revenue_fetch():
+    """月營收 YoY 一律視為抓不到（該股保留），避免打 FinMind / Yahoo Finance。"""
+    with patch.object(QuickFilter, "_get_latest_revenue_yoy", return_value=None):
+        yield
+
+
 def _make_filter():
     """Return a QuickFilter with test config and time.sleep mocked out."""
     return QuickFilter(fetcher=None, config=_TEST_CONFIG)

@@ -12,7 +12,13 @@ alerts/intraday_monitor.py
     * 同一檔推播後進入冷卻期（預設 30 分鐘）
     * 冷卻期內若分數再上升 ≥ rescore_delta（預設 8 分）仍會補推
       （訊號明顯轉強值得知道）
-    * 分級掉下門檻後，冷卻狀態清除，下次轉強可重新推播
+    * 分數掉到門檻以下 rescore_delta 分才清除冷卻，下次轉強可重新推播
+      （只差一兩分的上下跳動不算轉弱，否則會洗版）
+    * Telegram 送達才算推播過；送不出去時下一輪會重試
+
+不推播的情況：
+    * 樣本數不足 min_samples（資金方向還看不出來）
+    * 快照不是今天的（休市日 MIS 會回上一個交易日的收盤資料）
 
 日線資料（5 日均量／法人買賣超／MA20）每天只抓一次並快取，
 盤中輪詢只打 MIS 免費即時 API，不消耗 FinMind 配額。
@@ -25,8 +31,8 @@ from typing import Dict, List, Optional
 
 from alerts.notifier import Notifier
 from data.realtime import fetch_quotes, is_trading_hours
-from factors.entry_signal import (evaluate_entry, evaluate_exit,
-                                  format_entry_alert)
+from factors.entry_signal import (MIN_SAMPLES_FOR_CONFIDENCE, evaluate_entry,
+                                  evaluate_exit, format_entry_alert)
 from factors.intraday_flow import FlowBook
 from utils.tz import now_tw
 
@@ -121,12 +127,14 @@ class IntradayMonitor:
         notifier: Optional[Notifier] = None,
         positions: Optional[Dict[str, Dict]] = None,
         skip_market_hours_check: bool = False,
+        min_samples: int = MIN_SAMPLES_FOR_CONFIDENCE,
     ):
         """
         Args:
             positions: 已持有部位 {stock_id: {"entry_price":, "stop_loss":, "target":}}
                        有給的話，出場條件成立時也會推播。
-            skip_market_hours_check: True 時不檢查是否盤中（測試/回放用）。
+            skip_market_hours_check: True 時不檢查是否盤中、快照是否為今日（測試/回放用）。
+            min_samples: 累積到這麼多筆快照才推播進場訊號。
         """
         self.stock_ids = [str(s).strip() for s in stock_ids if str(s).strip()]
         self.min_score = min_score
@@ -136,6 +144,7 @@ class IntradayMonitor:
         self.notifier = notifier or Notifier()
         self.positions = positions or {}
         self.skip_market_hours_check = skip_market_hours_check
+        self.min_samples = min_samples
 
         self.book = FlowBook(self.stock_ids)
         self._daily_ctx: Dict[str, Dict] = {}
@@ -161,12 +170,11 @@ class IntradayMonitor:
 
     def _should_alert(self, stock_id: str, signal: Dict) -> bool:
         """是否要推播這個進場訊號（含冷卻與去重）。"""
-        if signal.get("grade") not in ALERT_GRADES:
-            # 訊號轉弱 → 清掉冷卻，之後轉強可立即再推
-            self._last_alert.pop(stock_id, None)
-            return False
-        if signal.get("score", 0) < self.min_score:
-            self._last_alert.pop(stock_id, None)
+        score = signal.get("score", 0)
+        if signal.get("grade") not in ALERT_GRADES or score < self.min_score:
+            # 明顯轉弱才清掉冷卻，之後轉強可立即再推
+            if score < self.min_score - self.rescore_delta:
+                self._last_alert.pop(stock_id, None)
             return False
 
         prev = self._last_alert.get(stock_id)
@@ -201,7 +209,6 @@ class IntradayMonitor:
         last = self._exit_alerted.get(stock_id)
         if last and now_tw() - last < self.cooldown:
             return None
-        self._exit_alerted[stock_id] = now_tw()
         return ex
 
     @staticmethod
@@ -220,6 +227,10 @@ class IntradayMonitor:
         lines += [f"  ▪ {r}" for r in exit_signal.get("reasons", [])]
         lines += ["", "⚠️ 量化模型輸出，僅供研究參考，不構成投資建議。"]
         return "\n".join(lines)
+
+    def _deliver(self, message: str, send: bool) -> bool:
+        """送出推播；回傳是否算已送達（dry-run 視為送達）。失敗時下一輪會重試。"""
+        return not send or bool(self.notifier.send_telegram(message))
 
     # ── 單次輪詢 ──────────────────────────────────────────────────────────────
 
@@ -241,6 +252,12 @@ class IntradayMonitor:
             logger.debug("本輪未取得任何即時報價")
             return []
 
+        if not self.skip_market_hours_check:
+            quotes = {sid: q for sid, q in quotes.items() if q.is_today}
+            if not quotes:
+                logger.debug("快照都不是今天的（休市日或尚未開盤），本輪略過")
+                return []
+
         self.book.update(quotes)
         triggered: List[Dict] = []
 
@@ -257,18 +274,20 @@ class IntradayMonitor:
             ex = self._check_exit(sid, summary)
             if ex:
                 msg = self.format_exit_alert(ex, summary.get("stock_name", ""))
-                if send:
-                    self.notifier.send_telegram(msg)
-                item = {"type": "exit", "stock_id": sid, "signal": ex,
-                        "message": msg, "ts": now_tw()}
-                triggered.append(item)
-                self.alert_log.append(item)
+                if self._deliver(msg, send):
+                    self._exit_alerted[sid] = now_tw()
+                    item = {"type": "exit", "stock_id": sid, "signal": ex,
+                            "message": msg, "ts": now_tw()}
+                    triggered.append(item)
+                    self.alert_log.append(item)
 
             signal = evaluate_entry(summary, ctx)
+            if summary["samples"] < self.min_samples:
+                continue
             if self._should_alert(sid, signal):
                 msg = format_entry_alert(signal, summary)
-                if send:
-                    self.notifier.send_telegram(msg)
+                if not self._deliver(msg, send):
+                    continue
                 self._record_alert(sid, signal)
                 item = {"type": "entry", "stock_id": sid, "signal": signal,
                         "message": msg, "ts": now_tw()}

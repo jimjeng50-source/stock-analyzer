@@ -2748,13 +2748,16 @@ with tab12:
                 "現在查詢會拿到最後一個交易日的收盤快照，累積量不再變動 —— "
                 "資金流曲線會呈水平，屬正常現象。")
 
-    _c1, _c2, _c3, _c4 = st.columns([2, 1, 1, 1])
+    _c1, _c2, _c0, _c3, _c4 = st.columns([2, 1, 1, 1, 1])
     with _c1:
         _rt_query = st.text_input("監看代號", value=stock_id or "2330",
                                   max_chars=10, key="rt_stock").strip()
     with _c2:
         _rt_interval = st.selectbox("更新間隔", [10, 15, 30, 60], index=1,
                                     key="rt_interval", format_func=lambda v: f"{v} 秒")
+    with _c0:
+        # 分頁內容每次整頁 rerun 都會執行；不勾選就不抓，避免拖慢其他頁籤
+        _rt_on = st.checkbox("開始監看", value=False, key="rt_on")
     with _c3:
         _rt_auto = st.checkbox("自動更新", value=False, key="rt_auto")
     with _c4:
@@ -2762,11 +2765,14 @@ with tab12:
         if st.button("🧹 重置序列", use_container_width=True, key="rt_reset"):
             st.session_state.pop("rt_trackers", None)
             st.session_state.pop("rt_ctx", None)
+            st.session_state.pop("rt_fetched", None)
 
     if "rt_trackers" not in st.session_state:
         st.session_state["rt_trackers"] = {}
     if "rt_ctx" not in st.session_state:
         st.session_state["rt_ctx"] = {}
+    if "rt_fetched" not in st.session_state:
+        st.session_state["rt_fetched"] = {}
 
     def _rt_tracker(sid: str):
         book = st.session_state["rt_trackers"]
@@ -2782,14 +2788,18 @@ with tab12:
         return cache[sid]
 
     def _render_realtime(sid: str) -> None:
-        """抓一次快照、更新序列並畫圖。fragment 與整頁 rerun 共用。"""
+        """抓快照、更新序列並畫圖。fragment 與整頁 rerun 共用。"""
         tracker = _rt_tracker(sid)
-        quote = _fetch_quotes([sid]).get(sid)
-        if quote is None:
-            st.error(f"取不到 {sid} 的即時報價。請確認代號正確（上市/上櫃皆支援），"
-                     "或稍後再試（MIS 在盤後維護時段可能無回應）。")
-            return
-        tracker.update(quote)
+        # 更新間隔內的 rerun（例如操作其他頁籤）沿用既有序列，不重抓
+        _fetched = st.session_state["rt_fetched"]
+        if _time.monotonic() - _fetched.get(sid, float("-inf")) >= _rt_interval - 1:
+            quote = _fetch_quotes([sid]).get(sid)
+            if quote is None:
+                st.error(f"取不到 {sid} 的即時報價。請確認代號正確（上市/上櫃皆支援），"
+                         "或稍後再試（MIS 在盤後維護時段可能無回應）。")
+                return
+            _fetched[sid] = _time.monotonic()
+            tracker.update(quote)
 
         ctx = _rt_context(sid)
         summary = tracker.summary(avg_volume_5d=ctx.get("avg_volume_5d"))
@@ -2913,6 +2923,8 @@ with tab12:
 
     if not _rt_query:
         st.info("請輸入要監看的股票代號。")
+    elif not _rt_on:
+        st.info("勾選「開始監看」後才會抓取即時報價。")
     else:
         _frag = getattr(st, "fragment", None) or getattr(st, "experimental_fragment", None)
         if _rt_auto and _frag is not None:
@@ -2960,6 +2972,7 @@ MIS 只提供「累積成交量」與「五檔委買賣」，沒有逐筆內外�
 - 漲停鎖死（追價買不到） → 上限 45 分
 - 當日成交量 < 500 張（流動性不足） → 上限 35 分
 - 跌停鎖死 → 上限 15 分
+- 追蹤期間尚無成交（看不出資金方向） → 上限 49 分
 
 **及時通知**：把清單設在 `INTRADAY_WATCHLIST`，執行 `python jobs.py intraday-watch`
 （或 GitHub Actions 的 Intraday Watch workflow），達門檻就推 Telegram。
