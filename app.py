@@ -243,10 +243,13 @@ with tab0:
     try:
         from config import get_paper_settings as _gps
         from trading.paper_broker import PaperBroker as _PB
-        from trading.report import load_summary as _paper_summary, settings_table as _paper_settings
+        from trading.report import (load_summary as _paper_summary, halt_text as _halt_text,
+                                    settings_table as _paper_settings)
         _ps = _gps()
         _paper = _paper_summary(_PB(_ps, _db))
         _acc = _paper["account"]
+        if _paper["halted"]:
+            st.error(f"⛔ {_halt_text(_paper, _ps)}")
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("總權益（元）", f"{_acc.equity:,.0f}", delta=f"{_paper['total_return_pct']:+.2f}%")
         c2.metric("已實現損益", f"{_acc.realized_pnl:+,.0f}")

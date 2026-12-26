@@ -15,6 +15,7 @@ from trading.broker import (
     BUY, CANCELLED, FILLED, PENDING, REJECTED, SELL,
     Account, Bar, Broker, Order, OrderRequest, Position,
 )
+from trading.risk import loss_floor
 
 LIMIT_LOCK_PCT = 9.5       # 台股漲跌幅 10%，考慮檔位進位後的判定門檻
 BUY_EXPIRE_DAYS = 10       # 買單超過此日曆天仍無任何成交資料（停牌等）→ 取消
@@ -134,6 +135,17 @@ class PaperBroker(Broker):
                  a.realized_pnl, a.unrealized_pnl),
             )
 
+    def is_halted(self) -> bool:
+        """
+        總虧損是否曾達上限。看的是歷史最低淨值：之後淨值回升也不會自動恢復，
+        要由使用者評估後調高 max_total_loss_pct 才會解除。
+        """
+        account = self.get_account()
+        with self.db._conn() as conn:
+            lowest = conn.execute("SELECT MIN(equity) FROM paper_equity").fetchone()[0]
+        lowest = account.equity if lowest is None else min(lowest, account.equity)
+        return lowest <= loss_floor(account.initial_capital, self.settings)
+
     # ── 委託 ───────────────────────────────────────────────────────────────────
 
     def submit_order(self, request: OrderRequest) -> Order:
@@ -178,6 +190,9 @@ class PaperBroker(Broker):
         expired = [o for o in self.get_pending_orders()
                    if o.side == BUY and o.decision_date < cutoff]
         return [self._cancel(o, "逾期無成交資料") for o in expired]
+
+    def cancel_pending_buys(self, note: str) -> list:
+        return [self._cancel(o, note) for o in self.get_pending_orders() if o.side == BUY]
 
     def _cancel(self, order: Order, note: str) -> Order:
         with self.db._conn() as conn:

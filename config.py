@@ -130,9 +130,10 @@ PAPER_SETTINGS_PATH = "data/paper_settings.json"
 
 PAPER_TRADING_DEFAULTS = {
     "enabled": True,                # False：停止新進場，既有持股仍照常停損
-    "initial_capital": 1_000_000,   # 僅在首次建立模擬帳戶時生效
+    "initial_capital": 3_000_000,   # 僅在首次建立模擬帳戶時生效
     "max_position_pct": 10,         # 單檔上限（% 總權益）
     "max_total_exposure_pct": 60,   # 總曝險上限（% 總權益）
+    "max_total_loss_pct": 10,       # 淨值自起始資金虧損達此比例 → 停止新進場，等人評估
     "stop_loss_pct": 12,            # 停損跌幅，與 alerts/risk_monitor.py 的停損線一致
     "max_holding_days": 60,         # 持有滿 N 日曆天出場，對應 60 日績效評估期
     "lot_size": 1,                  # 1＝零股；1000＝整張
@@ -149,6 +150,7 @@ _PAPER_SETTING_RANGES = {
     "initial_capital": (1, float("inf")),
     "max_position_pct": (0, 100),
     "max_total_exposure_pct": (0, 100),
+    "max_total_loss_pct": (0.1, 100),
     "stop_loss_pct": (0.1, 100),
     "max_holding_days": (1, float("inf")),
     "lot_size": (1, float("inf")),

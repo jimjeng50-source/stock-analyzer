@@ -15,7 +15,7 @@ from screener.recommendation_db import RecommendationDB
 from trading import engine, report
 from trading.broker import BUY, FILLED, PENDING, Account, Bar, OrderRequest, Position
 from trading.paper_broker import PaperBroker
-from trading.risk import check_buy, check_exit
+from trading.risk import check_buy, check_exit, loss_floor
 
 # 2026-03-02 是週一
 MON, TUE, WED, THU, FRI = (f"2026-03-0{d}" for d in range(2, 7))
@@ -23,7 +23,7 @@ NO_COST = {"commission_rate_pct": 0, "min_commission": 0, "tax_rate_pct": 0, "sl
 
 
 def _settings(**overrides):
-    return {**config.PAPER_TRADING_DEFAULTS, **overrides}
+    return {**config.PAPER_TRADING_DEFAULTS, "initial_capital": 1_000_000, **overrides}
 
 
 def _evening(day):
@@ -233,6 +233,55 @@ class TestEngine:
         assert len(r.cancelled) == 1 and broker.get_account().reserved == 0
 
 
+class TestTotalLossLimit:
+    def _run_to_loss(self, db, close, **overrides):
+        """以 300 萬全數買進 100 元的股票，隔日收在 close。"""
+        s = _settings(initial_capital=3_000_000, max_position_pct=100,
+                      max_total_exposure_pct=100, stop_loss_pct=50, **NO_COST, **overrides)
+        broker = PaperBroker(s, db)
+        _recommend(db, MON)
+        bars = [(TUE, 100, 100, close, close)]
+        engine.run(broker, s, _evening(MON), _prices(s2330=bars))
+        _recommend(db, TUE, stock_id="1101", price=50)
+        return s, broker, bars, engine.run(broker, s, _evening(TUE), _prices(s2330=bars))
+
+    def test_confirmed_numbers(self):
+        s = config.get_paper_settings()
+        assert loss_floor(s["initial_capital"], s) == pytest.approx(2_700_000)
+
+    def test_just_above_limit_keeps_trading(self, db):
+        _, broker, _, _ = self._run_to_loss(db, 90.01)
+        assert not broker.is_halted()
+
+    def test_halts_at_limit_and_keeps_position(self, db):
+        s, broker, _, r = self._run_to_loss(db, 90)
+        assert broker.get_account().equity == 2_700_000
+        assert "總虧損" in r.rejected[0].note and not r.new_orders
+        assert len(broker.get_positions()) == 1
+        summary = report.load_summary(broker)
+        assert "停止新進場" in report.format_message(r, summary, s)
+
+    def test_recovery_does_not_resume_until_limit_raised(self, db):
+        s, broker, bars, _ = self._run_to_loss(db, 90)
+        bars.append((WED, 95, 120, 95, 120))
+        engine.run(broker, s, _evening(WED), _prices(s2330=bars))
+        assert broker.get_account().equity > 3_000_000 and broker.is_halted()
+        assert not PaperBroker({**s, "max_total_loss_pct": 15}, db).is_halted()
+
+    def test_halted_account_still_stops_out(self, db):
+        s, broker, bars, _ = self._run_to_loss(db, 90)
+        bars.append((WED, 60, 60, 45, 45))
+        r = engine.run(broker, s, _evening(WED), _prices(s2330=bars))
+        assert "停損" in r.new_orders[0].reason
+
+    def test_halt_cancels_unfilled_buy(self, db):
+        s, broker, bars, _ = self._run_to_loss(db, 95)
+        broker.submit_order(OrderRequest("B9", "1102", "亞泥", BUY, 10, 50, TUE))
+        bars.append((WED, 90, 90, 80, 80))
+        r = engine.run(broker, s, _evening(WED), _prices(s2330=bars))
+        assert [o.stock_id for o in r.cancelled] == ["1102"]
+
+
 # ── 撮合 ───────────────────────────────────────────────────────────────────────
 
 class TestPaperBroker:
@@ -324,7 +373,7 @@ class TestJob:
         assert jobs.job_paper_trade() == 0
         assert "模擬下單" in sent[0] and "未連接券商" in sent[0] and "買進 2330" in sent[0]
         md = (tmp_path / "reports" / "paper_trading.md").read_text(encoding="utf-8")
-        assert "1,000,000" in md and "1,000,000" in sent[0]
+        assert "3,000,000" in md and "3,000,000" in sent[0]
         assert "2330" in md and "預設值" in md
         assert (tmp_path / "reports" / "paper_trading_trades.csv").exists()
 

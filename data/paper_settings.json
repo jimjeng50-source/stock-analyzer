@@ -1,8 +1,9 @@
 {
   "enabled": true,
-  "initial_capital": 1000000,
+  "initial_capital": 3000000,
   "max_position_pct": 10,
   "max_total_exposure_pct": 60,
+  "max_total_loss_pct": 10,
   "stop_loss_pct": 12,
   "max_holding_days": 60,
   "lot_size": 1,

@@ -21,12 +21,20 @@ class RiskDecision:
         return self.quantity > 0
 
 
-def check_buy(price: float, account: Account, already_held: bool, settings: dict) -> RiskDecision:
+def loss_floor(initial_capital: float, settings: dict) -> float:
+    """總虧損上限對應的淨值；淨值曾降到這裡（含）就停止新進場。"""
+    return initial_capital * (1 - settings["max_total_loss_pct"] / 100)
+
+
+def check_buy(price: float, account: Account, already_held: bool, settings: dict,
+              halted: bool = False) -> RiskDecision:
     """
     決定買進股數。金額取「單檔上限、總曝險剩餘額度、可用現金」三者最小值。
     """
     if not settings["enabled"]:
         return RiskDecision(0, "已暫停新進場")
+    if halted:
+        return RiskDecision(0, "總虧損達上限，停止新進場")
     if already_held:
         return RiskDecision(0, "已持有或已有待成交委託")
     if not price or price != price or price <= 0:

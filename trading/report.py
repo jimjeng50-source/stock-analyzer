@@ -10,6 +10,7 @@ import os
 import pandas as pd
 
 from trading.broker import BUY
+from trading.risk import loss_floor
 
 MD_PATH = "reports/paper_trading.md"
 CSV_PATH = "reports/paper_trading_trades.csv"
@@ -19,6 +20,7 @@ SETTING_LABELS = {
     "initial_capital": "起始資金（元，僅首次建立帳戶時生效）",
     "max_position_pct": "單檔上限（% 總權益）",
     "max_total_exposure_pct": "總曝險上限（% 總權益）",
+    "max_total_loss_pct": "總虧損上限（% 起始資金，達到即停止新進場）",
     "stop_loss_pct": "停損（% 跌幅）",
     "max_holding_days": "最長持有（日曆天）",
     "lot_size": "交易單位（股；1＝零股，1000＝整張）",
@@ -53,6 +55,7 @@ def load_summary(broker) -> dict:
         equity = pd.read_sql_query("SELECT * FROM paper_equity ORDER BY as_of_date", conn)
     return {
         "account": account,
+        "halted": broker.is_halted(),
         "total_return_pct": (account.equity / account.initial_capital - 1) * 100,
         "exposure_pct": account.exposure / account.equity * 100 if account.equity > 0 else 0.0,
         "positions": broker.get_positions(),
@@ -61,6 +64,15 @@ def load_summary(broker) -> dict:
         "win_rate": float((closed["realized_pnl"] > 0).mean()) if len(closed) else None,
         "equity": equity,
     }
+
+
+def halt_text(summary: dict, settings: dict) -> str:
+    """總虧損達上限時的說明；未達上限回傳空字串。"""
+    if not summary["halted"]:
+        return ""
+    floor = loss_floor(summary["account"].initial_capital, settings)
+    return (f"總虧損已達 {settings['max_total_loss_pct']:g}% 上限（淨值曾降至 {floor:,.0f} 元或更低），"
+            "已停止新進場，請重新評估。既有持股仍依原規則出場。")
 
 
 def _side(order) -> str:
@@ -78,6 +90,8 @@ def format_message(result, summary: dict, settings: dict) -> str:
         f"　已實現 {a.realized_pnl:+,.0f}｜未實現 {a.unrealized_pnl:+,.0f}",
         f"　曝險 {summary['exposure_pct']:.0f}%（上限 {settings['max_total_exposure_pct']:g}%）",
     ]
+    if summary["halted"]:
+        lines += ["", f"⛔ {halt_text(summary, settings)}"]
     if result.warnings:
         lines += ["", "⚠️ 注意"] + [f"・{w}" for w in result.warnings]
     if result.filled:
@@ -118,8 +132,10 @@ def write_reports(result, summary: dict, settings: dict) -> None:
         f"| {a.equity:,.0f} | {summary['total_return_pct']:+.2f}% | {a.cash:,.0f} "
         f"| {a.market_value:,.0f} | {a.realized_pnl:+,.0f} | {a.unrealized_pnl:+,.0f} "
         f"| {summary['exposure_pct']:.0f}% | {win} |",
-        "", "## 持股", "",
     ]
+    if summary["halted"]:
+        lines += ["", f"**⛔ {halt_text(summary, settings)}**"]
+    lines += ["", "## 持股", ""]
     if summary["positions"]:
         lines += ["| 代號 | 名稱 | 股數 | 進場日 | 進場價 | 最新價（日期） | 漲跌 | 停損價 | 未實現 |",
                   "|------|------|------|------|------|------|------|------|------|"]

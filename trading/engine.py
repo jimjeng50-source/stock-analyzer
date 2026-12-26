@@ -59,7 +59,10 @@ def run(broker: PaperBroker, settings: dict, now: datetime, get_prices=fetch_pri
     broker.open_account()
     _advance_market(broker, settings, today, completed, get_prices, result)
     result.cancelled += broker.cancel_expired_buys(completed)
-    _process_signals(broker, settings, today, decision_date, result)
+    halted = broker.is_halted()
+    if halted:
+        result.cancelled += broker.cancel_pending_buys("總虧損達上限，停止新進場")
+    _process_signals(broker, settings, today, decision_date, halted, result)
     broker.save_equity(completed)
     return result
 
@@ -103,7 +106,7 @@ def _apply_bar(broker, settings, bar, result) -> None:
             )))
 
 
-def _process_signals(broker, settings, today, decision_date, result) -> None:
+def _process_signals(broker, settings, today, decision_date, halted, result) -> None:
     oldest = date.fromisoformat(decision_date) - timedelta(days=settings["signal_max_age_days"])
     signals = []
     # 由新到舊：同一檔連續多日被推薦時，以最新一次為準
@@ -122,7 +125,7 @@ def _process_signals(broker, settings, today, decision_date, result) -> None:
         price = rec.get("current_price")
         held = {p.stock_id for p in broker.get_positions()}
         held |= {o.stock_id for o in broker.get_pending_orders()}
-        decision = check_buy(price, broker.get_account(), stock_id in held, settings)
+        decision = check_buy(price, broker.get_account(), stock_id in held, settings, halted)
         request = OrderRequest(
             client_order_id=order_id, stock_id=stock_id,
             stock_name=rec.get("stock_name") or stock_id, side=BUY,
