@@ -6,6 +6,7 @@ jobs.py — GitHub Actions 排程任務入口（單次執行後結束）
     python jobs.py scan       # 每日掃描 + Telegram 推播
     python jobs.py risk       # 每日風險警訊（有警訊才推播）
     python jobs.py backfill   # 5/20/60 日績效回填
+    python jobs.py paper-trade  # 模擬下單（不連接券商，見 PAPER_TRADING.md）
 
 與 alerts/scheduler.py（常駐排程器）的差異：
 這裡每個任務跑一次就結束，適合 GitHub Actions cron 呼叫。
@@ -269,6 +270,33 @@ def job_backfill_history(start_str: str) -> int:
     return 0
 
 
+def job_paper_trade() -> int:
+    """模擬下單：依推薦訊號與風控更新模擬帳戶，輸出報告並推播。不連接任何券商。"""
+    from alerts.notifier import Notifier
+    from config import get_paper_settings
+    from trading import engine, report
+    from trading.paper_broker import PaperBroker
+    from utils.tz import now_tw
+
+    try:
+        settings = get_paper_settings()
+    except ValueError as e:
+        logger.error("模擬下單設定有誤：%s", e)
+        Notifier().send_telegram(f"❌ 模擬下單未執行，設定有誤：{e}")
+        return 1
+
+    broker = PaperBroker(settings)
+    result = engine.run(broker, settings, now_tw())
+    summary = report.load_summary(broker)
+    report.write_reports(result, summary, settings)
+    logger.info("模擬下單：成交 %d、新委託 %d、風控未下單 %d、持股 %d 檔",
+                len(result.filled), len(result.new_orders), len(result.rejected),
+                len(summary["positions"]))
+    if not Notifier().send_telegram(report.format_message(result, summary, settings)):
+        logger.warning("模擬下單推播失敗（檢查 Telegram 設定），資料與報告已更新")
+    return 0
+
+
 def job_report_export() -> int:
     """
     產出正確率報告：
@@ -495,6 +523,7 @@ def job_morning_report() -> int:
 
 
 JOBS = {"scan": job_scan, "risk": job_risk, "backfill": job_backfill,
+        "paper-trade": job_paper_trade,
         "track-daily": job_track_daily, "weekly-tune": job_weekly_tune,
         "report-export": job_report_export, "morning-report": job_morning_report}
 

@@ -1,9 +1,49 @@
 """Shared pytest fixtures for the stock-analyzer test suite."""
 
+import socket
+
 import pytest
 import pandas as pd
 import numpy as np
+import requests
 from datetime import datetime, timedelta
+
+
+# ── 網路防護 ───────────────────────────────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def block_network(monkeypatch):
+    """
+    禁止測試連外：任何沒被 mock 掉的對外請求都會被擋下，並讓該測試失敗。
+
+    只丟例外不夠 —— 抓資料的程式多半會 `except Exception` 後退回備援，
+    例外會被吞掉，測試照樣綠燈。所以這裡另外記錄每次嘗試，測試結束時再檢查。
+
+    三個攔截點：requests、curl_cffi（yfinance 使用，走 libcurl，
+    不經過 Python 的 socket），以及其他套件最後都會用到的 DNS 查詢。
+    """
+    attempts = []
+
+    def blocked(target):
+        attempts.append(str(target))
+        raise ConnectionError(f"測試禁止連外：{target}")
+
+    monkeypatch.setattr(requests.Session, "request",
+                        lambda self, method, url, *a, **k: blocked(url))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: blocked(host))
+    try:
+        from curl_cffi import requests as curl_requests
+    except ImportError:
+        pass
+    else:
+        monkeypatch.setattr(curl_requests.Session, "request",
+                            lambda self, method, url, *a, **k: blocked(url))
+
+    yield
+
+    if attempts:
+        pytest.fail("測試嘗試連外，請 mock 掉：" + "、".join(sorted(set(attempts))),
+                    pytrace=False)
 
 
 # ── Price data ─────────────────────────────────────────────────────────────────
