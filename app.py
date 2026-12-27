@@ -237,11 +237,61 @@ with tab0:
     except Exception as _e:
         st.warning(f"兩個月追蹤載入失敗：{_e}")
 
+    # ── 模擬下單（與 Telegram、reports/ 同一份資料）──────────────────────
+    st.markdown("### 🧪 模擬下單")
+    st.caption("模擬交易，未連接任何券商。兩種做法各用一本帳並行，三方比較見下方「並行模擬比較」。")
+
+    def _render_paper(_key, _info):
+        from config import get_paper_settings
+        from screener.recommendation_db import RecommendationDB
+        from trading.paper_broker import PaperBroker
+        from trading.report import halt_text, load_summary, settings_table
+        _ps = get_paper_settings(_key)
+        _paper = load_summary(PaperBroker(_ps, RecommendationDB(_info["db"])))
+        _acc = _paper["account"]
+        if _paper["halted"]:
+            st.error(f"⛔ {halt_text(_paper, _ps)}")
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("總權益（元）", f"{_acc.equity:,.0f}", delta=f"{_paper['total_return_pct']:+.2f}%")
+        c2.metric("已實現損益", f"{_acc.realized_pnl:+,.0f}")
+        c3.metric("未實現損益", f"{_acc.unrealized_pnl:+,.0f}")
+        c4.metric("曝險", f"{_paper['exposure_pct']:.0f}%",
+                  help=f"上限 {_ps['max_total_exposure_pct']:g}%")
+        if _paper["positions"]:
+            st.dataframe(_pd.DataFrame([{
+                "代號": p.stock_id, "名稱": p.stock_name, "股數": p.quantity,
+                "進場日": p.entry_date, "進場價": p.entry_price, "最新價": p.last_close,
+                "價格日期": p.last_date, "漲跌%": round(p.return_pct, 1),
+                "未實現損益": round(p.unrealized_pnl),
+            } for p in _paper["positions"]]), use_container_width=True, hide_index=True)
+        else:
+            st.info("目前無模擬持股。")
+        if len(_paper["equity"]) > 1:
+            _eq = _paper["equity"].set_index("as_of_date")["equity"]
+            st.line_chart((_eq / _acc.initial_capital - 1) * 100, use_container_width=True)
+            st.caption("縱軸＝模擬帳戶累積報酬（%）")
+        if len(_paper["closed"]):
+            with st.expander(f"已平倉交易（{len(_paper['closed'])} 筆，勝率 {_paper['win_rate']*100:.0f}%）"):
+                st.dataframe(_paper["closed"], use_container_width=True, hide_index=True)
+        with st.expander("風控與成本設定"):
+            st.dataframe(settings_table(_ps, _key), use_container_width=True, hide_index=True)
+
+    from config import PAPER_STRATEGIES as _strategies
+    for _tab, (_key, _info) in zip(st.tabs([i["name"] for i in _strategies.values()]), _strategies.items()):
+        with _tab:
+            try:
+                _render_paper(_key, _info)
+            except Exception as _e:
+                st.warning(f"模擬下單資料載入失敗：{_e}")
+
     # ── 區塊 4：GitHub 產出報告（直接渲染 repo 內 commit 的報告）────────────
     st.markdown("### 📄 GitHub 產出報告")
     st.caption("由 GitHub Actions 排程產出並 commit 回 repo，Streamlit 重新部署時同步。")
     for _path, _title in [("reports/tracking_2m.md", "兩個月績效追蹤"),
-                          ("reports/accuracy_summary.md", "推薦正確率報告")]:
+                          ("reports/accuracy_summary.md", "推薦正確率報告"),
+                          ("reports/paper_compare.md", "並行模擬比較"),
+                          ("reports/paper_trading.md", "模擬下單報告：每日推薦"),
+                          ("reports/paper_momentum.md", "模擬下單報告：強勢股")]:
         if _os.path.exists(_path):
             try:
                 _mt = _dt.fromtimestamp(_os.path.getmtime(_path))
