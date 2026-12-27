@@ -87,6 +87,14 @@ python main.py --stock 6213 --no-ai
 python main.py --stock 0050 --save
 ```
 
+### 模擬下單
+
+```bash
+python jobs.py paper-trade
+```
+
+依每日推薦自動模擬買賣並追蹤損益，不連接任何券商。規則、風控設定與排程見 [PAPER_TRADING.md](PAPER_TRADING.md)。
+
 ---
 
 ## 因子說明

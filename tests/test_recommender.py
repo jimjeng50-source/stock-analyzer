@@ -41,6 +41,10 @@ def _run_with_mocks(mock_universe_df, mock_scored_df, dry_run=True, universe_emp
          patch("screener.recommender.QuickFilter") as MockFilter, \
          patch("screener.recommender.BatchScorer") as MockBScorer, \
          patch("screener.recommender.RecommendationDB") as MockDB, \
+         patch.object(DailyRecommender, "_detect_hot_stocks", return_value={}), \
+         patch.object(DailyRecommender, "_check_market_regime", return_value=[]), \
+         patch.object(DailyRecommender, "_generate_recommendation_reason",
+                      return_value=["理由一", "理由二", "理由三"]), \
          patch.object(DailyRecommender, "_run_deep_analysis", return_value={}):
 
         MockUMgr.return_value.get_universe.return_value = univ
