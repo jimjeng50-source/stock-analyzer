@@ -12,9 +12,6 @@ import pandas as pd
 from trading.broker import BUY
 from trading.risk import loss_floor
 
-MD_PATH = "reports/paper_trading.md"
-CSV_PATH = "reports/paper_trading_trades.csv"
-
 SETTING_LABELS = {
     "enabled": "允許新進場",
     "initial_capital": "起始資金（元，僅首次建立帳戶時生效）",
@@ -33,12 +30,13 @@ SETTING_LABELS = {
 }
 
 
-def settings_table(settings: dict) -> pd.DataFrame:
+def settings_table(settings: dict, strategy: str = "reco") -> pd.DataFrame:
     """設定值與是否為預設值。"""
-    from config import PAPER_TRADING_DEFAULTS
+    from config import get_paper_defaults
+    defaults = get_paper_defaults(strategy)
     return pd.DataFrame([
         {"設定": label, "目前值": str(settings[key]),
-         "狀態": "預設值" if settings[key] == PAPER_TRADING_DEFAULTS[key] else "已自訂"}
+         "狀態": "預設值" if settings[key] == defaults[key] else "已自訂"}
         for key, label in SETTING_LABELS.items()
     ])
 
@@ -79,11 +77,11 @@ def _side(order) -> str:
     return "買進" if order.side == BUY else "賣出"
 
 
-def format_message(result, summary: dict, settings: dict) -> str:
+def format_message(result, summary: dict, settings: dict, name: str = "每日推薦") -> str:
     """Telegram 訊息。"""
     a = summary["account"]
     lines = [
-        f"🧪【模擬下單】{result.as_of_date}",
+        f"🧪【模擬下單：{name}】{result.as_of_date}",
         "（非真實交易，未連接券商）",
         "",
         f"💼 總權益 {a.equity:,.0f} 元（{summary['total_return_pct']:+.2f}%）",
@@ -119,13 +117,15 @@ def format_message(result, summary: dict, settings: dict) -> str:
     return "\n".join(lines)
 
 
-def write_reports(result, summary: dict, settings: dict) -> None:
-    """輸出 reports/paper_trading.md 與已平倉明細 CSV（由 workflow commit 回 repo）。"""
+def write_reports(result, summary: dict, settings: dict, strategy: str = "reco") -> None:
+    """輸出 reports/ 下該做法的報告與已平倉明細 CSV（由 workflow commit 回 repo）。"""
+    from config import PAPER_STRATEGIES
+    info = PAPER_STRATEGIES[strategy]
     os.makedirs("reports", exist_ok=True)
     a = summary["account"]
     win = f"{summary['win_rate'] * 100:.0f}%" if summary["win_rate"] is not None else "—"
     lines = [
-        "# 模擬下單報告", "",
+        f"# 模擬下單報告：{info['name']}", "",
         f"資料日期：{result.as_of_date}　**模擬交易，未連接任何券商。**", "",
         "| 總權益 | 總報酬 | 現金 | 持股市值 | 已實現 | 未實現 | 曝險 | 已平倉勝率 |",
         "|------|------|------|------|------|------|------|------|",
@@ -157,8 +157,8 @@ def write_reports(result, summary: dict, settings: dict) -> None:
         lines += ["", "## 注意", ""] + [f"- {w}" for w in result.warnings]
     lines += ["", "## 設定", "", "| 設定 | 目前值 | 狀態 |", "|------|------|------|"]
     lines += [f"| {r['設定']} | {r['目前值']} | {r['狀態']} |"
-              for _, r in settings_table(settings).iterrows()]
+              for _, r in settings_table(settings, strategy).iterrows()]
     lines += ["", "*由 stock-analyzer 自動產出。僅供研究參考，不構成投資建議。*"]
-    with open(MD_PATH, "w", encoding="utf-8") as f:
+    with open(f"reports/{info['report']}.md", "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
-    summary["closed"].to_csv(CSV_PATH, index=False, encoding="utf-8-sig")
+    summary["closed"].to_csv(f"reports/{info['report']}_trades.csv", index=False, encoding="utf-8-sig")

@@ -359,8 +359,9 @@ class TestJob:
     @pytest.fixture
     def sent(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setattr("screener.recommendation_db.RECOMMENDATION_DB_PATH",
-                            str(tmp_path / "rec.db"))
+        monkeypatch.setitem(config.PAPER_STRATEGIES["reco"], "db", str(tmp_path / "rec.db"))
+        monkeypatch.setattr("trading.momentum.save_signals", lambda db, now: ["測試：無訊號"])
+        monkeypatch.setattr("trading.compare.fetch_bench", lambda start: pd.DataFrame(columns=["Open", "Close"]))
         monkeypatch.setattr("utils.tz.now_tw", lambda: _evening(MON))
         messages = []
         monkeypatch.setattr("alerts.notifier.Notifier.send_telegram",
@@ -382,4 +383,5 @@ class TestJob:
         (tmp_path / "data" / "paper_settings.json").write_text('{"stop_loss_pct": 0}')
         assert jobs.job_paper_trade() == 1
         assert "設定有誤" in sent[0]
-        assert not (tmp_path / "reports").exists()
+        assert not (tmp_path / "reports" / "paper_trading.md").exists()
+        assert not (tmp_path / "reports" / "paper_compare.md").exists()

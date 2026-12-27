@@ -38,6 +38,12 @@ class RunResult:
     warnings: list = field(default_factory=list)
 
 
+def completed_day(now: datetime) -> str:
+    """最近一個日 K 已完整的日期（不考慮假日）。now 為台灣時間。"""
+    day = now.date() if now.hour >= BAR_COMPLETE_HOUR else now.date() - timedelta(days=1)
+    return day.isoformat()
+
+
 def fetch_prices(stock_id: str, days: int) -> pd.DataFrame:
     """預設價格來源，與每日績效追蹤相同（FinMind → yfinance）。"""
     from data.fetcher import FinMindFetcher
@@ -51,7 +57,7 @@ def run(broker: PaperBroker, settings: dict, now: datetime, get_prices=fetch_pri
     """
     today = now.date()
     yesterday = today - timedelta(days=1)
-    completed = (today if now.hour >= BAR_COMPLETE_HOUR else yesterday).isoformat()
+    completed = completed_day(now)
     # 開盤前做的決策仍可趕上今天開盤；開盤後就只能等下一個交易日
     decision_date = (today if now.hour >= MARKET_OPEN_HOUR else yesterday).isoformat()
 

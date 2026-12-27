@@ -271,30 +271,50 @@ def job_backfill_history(start_str: str) -> int:
 
 
 def job_paper_trade() -> int:
-    """模擬下單：依推薦訊號與風控更新模擬帳戶，輸出報告並推播。不連接任何券商。"""
+    """
+    模擬下單：每日推薦與強勢股各用一本帳並行，並與 0050 比較。不連接任何券商。
+    一個做法出錯不影響另一個。
+    """
     from alerts.notifier import Notifier
-    from config import get_paper_settings
-    from trading import engine, report
+    from config import PAPER_STRATEGIES, get_paper_settings
+    from screener.recommendation_db import RecommendationDB
+    from trading import compare, engine, momentum, report
     from trading.paper_broker import PaperBroker
     from utils.tz import now_tw
 
-    try:
-        settings = get_paper_settings()
-    except ValueError as e:
-        logger.error("模擬下單設定有誤：%s", e)
-        Notifier().send_telegram(f"❌ 模擬下單未執行，設定有誤：{e}")
-        return 1
+    now, notifier, failed, messages, summaries = now_tw(), Notifier(), False, [], {}
+    for key, info in PAPER_STRATEGIES.items():
+        try:
+            settings = get_paper_settings(key)
+        except ValueError as e:
+            logger.error("模擬下單（%s）設定有誤：%s", info["name"], e)
+            messages.append(f"❌ 模擬下單（{info['name']}）未執行，設定有誤：{e}")
+            failed = True
+            continue
+        try:
+            broker = PaperBroker(settings, RecommendationDB(info["db"]))
+            notes = momentum.save_signals(broker.db, now) if key == "momentum" else []
+            result = engine.run(broker, settings, now)
+            result.warnings = notes + result.warnings
+            summary = summaries[key] = report.load_summary(broker)
+            report.write_reports(result, summary, settings, key)
+            messages.append(report.format_message(result, summary, settings, info["name"]))
+            logger.info("模擬下單（%s）：成交 %d、新委託 %d、風控未下單 %d、持股 %d 檔",
+                        info["name"], len(result.filled), len(result.new_orders),
+                        len(result.rejected), len(summary["positions"]))
+        except Exception as e:
+            logger.error("模擬下單（%s）執行失敗：%s", info["name"], e, exc_info=True)
+            messages.append(f"❌ 模擬下單（{info['name']}）執行失敗：{e}")
+            failed = True
 
-    broker = PaperBroker(settings)
-    result = engine.run(broker, settings, now_tw())
-    summary = report.load_summary(broker)
-    report.write_reports(result, summary, settings)
-    logger.info("模擬下單：成交 %d、新委託 %d、風控未下單 %d、持股 %d 檔",
-                len(result.filled), len(result.new_orders), len(result.rejected),
-                len(summary["positions"]))
-    if not Notifier().send_telegram(report.format_message(result, summary, settings)):
-        logger.warning("模擬下單推播失敗（檢查 Telegram 設定），資料與報告已更新")
-    return 0
+    if len(summaries) == len(PAPER_STRATEGIES):
+        comparison = compare.build(summaries, get_paper_settings(), engine.completed_day(now))
+        compare.write_report(comparison)
+        messages.append(compare.format_message(comparison))
+    for message in messages:
+        if not notifier.send_telegram(message):
+            logger.warning("模擬下單推播失敗（檢查 Telegram 設定），資料與報告已更新")
+    return 1 if failed else 0
 
 
 def job_report_export() -> int:

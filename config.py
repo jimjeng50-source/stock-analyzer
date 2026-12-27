@@ -123,6 +123,8 @@ def save_factor_weights(weights: dict, meta: dict = None) -> None:
     with open(WEIGHTS_STORE_PATH, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
+RECOMMENDATION_DB_PATH = "data/recommendations.db"
+
 # ===== 模擬下單（paper trading）=====
 # 以下是「預設值」，不是投資建議。要調整請改 data/paper_settings.json
 # （Telegram、Streamlit、GitHub Actions 讀同一份），不必改程式。
@@ -163,26 +165,56 @@ _PAPER_SETTING_RANGES = {
 }
 
 
-def get_paper_settings() -> dict:
+# 強勢股做法與每日推薦不同的設定；資金、總虧損上限與交易成本沿用 paper_settings.json。
+# 數值即回測的「動能前 5 名，滿倉，持有 20 天」（reports/daily_reco_backtest/README.md）。
+PAPER_MOMENTUM_SETTINGS_PATH = "data/paper_settings_momentum.json"
+PAPER_MOMENTUM_OVERRIDES = {
+    "max_position_pct": 20,
+    "max_total_exposure_pct": 100,
+    "stop_loss_pct": 12,
+    "max_holding_days": 20,
+    "min_order_amount": 300_000,    # 剩餘額度太小就不進場，避免零碎部位
+}
+
+# 並行模擬的做法。各用一個資料庫檔，帳本與推薦訊號完全分開。
+PAPER_STRATEGIES = {
+    "reco": {"name": "每日推薦", "db": RECOMMENDATION_DB_PATH, "report": "paper_trading"},
+    "momentum": {"name": "強勢股", "db": "data/paper_momentum.db", "report": "paper_momentum"},
+}
+PAPER_TRIAL_MONTHS = 3              # 並行比較的期間
+
+
+def _read_paper_file(path: str) -> dict:
+    """讀取設定檔；無檔回傳空 dict，格式或名稱有誤丟 ValueError。"""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            custom = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{path} 不是有效的 JSON：{e}") from e
+    if not isinstance(custom, dict):
+        raise ValueError(f"{path} 內容必須是 JSON 物件")
+    unknown = set(custom) - set(PAPER_TRADING_DEFAULTS)
+    if unknown:
+        raise ValueError(f"{path} 有不認得的設定：{', '.join(sorted(unknown))}")
+    return custom
+
+
+def get_paper_defaults(strategy: str = "reco") -> dict:
+    extra = PAPER_MOMENTUM_OVERRIDES if strategy == "momentum" else {}
+    return {**PAPER_TRADING_DEFAULTS, **extra}
+
+
+def get_paper_settings(strategy: str = "reco") -> dict:
     """
     讀取模擬下單設定。無檔或缺鍵時用預設值；
     內容有誤則丟 ValueError —— 風控數值打錯時應該停下來，而不是悄悄改用別的數字。
     """
-    try:
-        with open(PAPER_SETTINGS_PATH, "r", encoding="utf-8") as f:
-            custom = json.load(f)
-    except FileNotFoundError:
-        custom = {}
-    except json.JSONDecodeError as e:
-        raise ValueError(f"{PAPER_SETTINGS_PATH} 不是有效的 JSON：{e}") from e
-    if not isinstance(custom, dict):
-        raise ValueError(f"{PAPER_SETTINGS_PATH} 內容必須是 JSON 物件")
-
-    unknown = set(custom) - set(PAPER_TRADING_DEFAULTS)
-    if unknown:
-        raise ValueError(f"{PAPER_SETTINGS_PATH} 有不認得的設定：{', '.join(sorted(unknown))}")
-
-    settings = {**PAPER_TRADING_DEFAULTS, **custom}
+    settings = {**PAPER_TRADING_DEFAULTS, **_read_paper_file(PAPER_SETTINGS_PATH)}
+    if strategy == "momentum":
+        settings.update(PAPER_MOMENTUM_OVERRIDES)
+        settings.update(_read_paper_file(PAPER_MOMENTUM_SETTINGS_PATH))
     if not isinstance(settings["enabled"], bool):
         raise ValueError("enabled 必須是 true 或 false")
     for key, (low, high) in _PAPER_SETTING_RANGES.items():
@@ -230,7 +262,6 @@ FORWARD_EPS_RERANK_WEIGHT = float(_get_secret("FORWARD_EPS_RERANK_WEIGHT", "0.25
 BATCH_FETCH_DELAY_SEC = 0.8
 BATCH_MAX_WORKERS = 3
 
-RECOMMENDATION_DB_PATH = "data/recommendations.db"
 
 SCREENER_SCHEDULE_HOUR = 17
 SCREENER_SCHEDULE_MINUTE = 30
